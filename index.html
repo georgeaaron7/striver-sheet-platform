@@ -14,7 +14,7 @@
     <div class="noise"></div>
     <header class="topbar">
       <a class="brand" href="#" aria-label="Recall home"><span>R</span> recall</a>
-      <div class="top-actions"><div id="today" class="today"></div><button id="shortcuts-button" class="text-button">Shortcuts</button></div>
+      <div class="top-actions"><div id="today" class="today"></div><button id="insights-button" class="text-button">Insights</button><button id="shortcuts-button" class="text-button">Shortcuts</button></div>
       <button id="reset-button" class="text-button" title="Clear all saved review progress">Reset progress</button>
     </header>
 
@@ -27,6 +27,7 @@
       </section>
 
       <section id="dashboard" class="dashboard" aria-label="Review progress"></section>
+      <section id="insights" class="insights" aria-label="Strength and weakness by topic"></section>
 
       <section class="controls" aria-label="Review controls">
         <div class="tabs" role="tablist">
@@ -40,7 +41,7 @@
             <option value="">Any difficulty</option><option>Easy</option><option>Medium</option><option>Hard</option>
           </select>
           <select id="status-filter" aria-label="Filter by revision status">
-            <option value="">Any revision status</option><option value="new">Not reviewed</option><option value="hard">Marked hard</option><option value="bookmarked">Bookmarked</option><option value="due">Due now</option>
+            <option value="">Any revision status</option><option value="new">Not reviewed</option><option value="hard">Marked hard</option><option value="struggle">Needs work</option><option value="bookmarked">Bookmarked</option><option value="due">Due now</option>
           </select>
           <input id="search" type="search" placeholder="Find a problem" aria-label="Search problems" />
         </div>
