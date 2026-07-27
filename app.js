@@ -2,16 +2,31 @@ const STORE = 'recall-a2z-progress-v1';
 const NOTES = 'recall-a2z-notes-v1';
 const GEMINI_KEY = 'recall-gemini-api-key-v1';
 const SEMANTIC_ROUTES = 'recall-semantic-routes-v1';
+const QUICK_CURSOR = 'recall-quick-read-cursor-v1';
+const QUICK_ORDER = 'recall-quick-read-order-v1';
+const READER_MODE = 'recall-reader-mode-v1';
 const reviewPlan = {blank: 3, start: 5, almost: 7, easy: 10, again: 3, hard: 5, good: 10};
-let problems = [], graph = new Map(), state = load(STORE), notes = load(NOTES), semanticRoutes = load(SEMANTIC_ROUTES), mode = 'due', revealed = false, selectedId = null, activeApproach = 0, rapidMode = false, rapidReviewed = 0, recommendation = null;
+let problems = [], graph = new Map(), state = load(STORE), notes = load(NOTES), semanticRoutes = load(SEMANTIC_ROUTES), mode = 'due', revealed = false, selectedId = null, activeApproach = 0, rapidMode = false, rapidReviewed = 0, recommendation = null, readerMode = localStorage.getItem(READER_MODE) !== 'library', quickCursor = Number(localStorage.getItem(QUICK_CURSOR) || 0), quickOrder = load(QUICK_ORDER), swipeStart = null;
 const $ = (selector) => document.querySelector(selector);
 
 function load(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
 function save(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
-function record(problem) { return state[problem.id] || {}; }
+function record(problem) { const legacyId = problem.id.match(/^(\d+)-/)?.[1]; return state[problem.id] || (legacyId ? state[legacyId] : null) || {}; }
 function due(problem) { const next = record(problem).next; return !next || next <= Date.now(); }
 function escapeHTML(value = '') { const node = document.createElement('div'); node.textContent = value; return node.innerHTML; }
 function plain(value = '') { return escapeHTML(value).replace(/\n/g, '<br>'); }
+function studyText(value = '') {
+  const headings = /^(Intuition|Approach|Algorithm|Steps|Dry Run|Complexity Analysis)$/i;
+  return escapeHTML(value).split(/\n{2,}/).filter(Boolean).map(block => {
+    const lines = block.split('\n').filter(Boolean), first = lines[0]?.trim();
+    if (headings.test(first)) return `<div class="study-block"><h5>${first}</h5>${lines.length > 1 ? `<p>${lines.slice(1).join('<br>')}</p>` : ''}</div>`;
+    return `<p>${lines.join('<br>')}</p>`;
+  }).join('');
+}
+function complexityMarkup(approach) {
+  if (!approach?.time && !approach?.space) return '';
+  return `<div class="complexity-row">${approach.time ? `<div><span>Time</span><code>${escapeHTML(approach.time)}</code></div>` : ''}${approach.space ? `<div><span>Space</span><code>${escapeHTML(approach.space)}</code></div>` : ''}</div>`;
+}
 function interval(rating) { return reviewPlan[rating]; }
 function struggleCount(r) { return (r.blankCount || 0) + (r.startCount || 0) + (r.almostCount || 0) + (r.hardCount || (r.lastRating === 'hard' ? 1 : 0)) + (r.againCount || (r.lastRating === 'again' ? 1 : 0)); }
 function feedbackLabel(rating) { return ({blank:'Blank', start:'Had a start', almost:'Almost solved', easy:'Felt easy', again:'Again', hard:'Hard', good:'Good'})[rating] || 'Reviewed'; }
@@ -20,6 +35,67 @@ function startOfToday() { const today = new Date(); today.setHours(0, 0, 0, 0); 
 function allFiltered() { const section = $('#section-filter').value, difficulty = $('#difficulty-filter').value, status = $('#status-filter').value, query = $('#search').value.trim().toLowerCase(); return problems.filter(p => { const r = record(p); const statusMatch = !status || (status === 'new' && !r.reviews) || (status === 'hard' && ['blank', 'start', 'again', 'hard'].includes(r.lastRating)) || (status === 'struggle' && struggleCount(r) > 0) || (status === 'bookmarked' && r.bookmarked) || (status === 'due' && due(p)); return (mode !== 'due' || due(p)) && (mode !== 'learned' || r.reviews) && (!section || p.section === section) && (!difficulty || p.difficulty === difficulty) && statusMatch && (!query || `${p.name} ${p.subcategory} ${p.section} ${(r.tags || []).join(' ')}`.toLowerCase().includes(query)); }); }
 function ordered() { const list = allFiltered(); return rapidMode ? list.sort((a, b) => a.section.localeCompare(b.section) || a.name.localeCompare(b.name)) : list.sort((a, b) => (record(a).next || 0) - (record(b).next || 0) || a.name.localeCompare(b.name)); }
 function current() { const list = ordered(); return list.find(p => p.id === selectedId) || list[0]; }
+function shuffled(values) { const copy = [...values]; for (let i = copy.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [copy[i], copy[j]] = [copy[j], copy[i]]; } return copy; }
+function createQuickOrder() {
+  const grouped = new Map();
+  problems.forEach(problem => grouped.set(problem.section, [...(grouped.get(problem.section) || []), problem]));
+  const pools = [...grouped].map(([section, items]) => ({section, items: shuffled(items)}));
+  const order = []; let previousSection = '';
+  while (pools.some(pool => pool.items.length)) {
+    const available = pools.filter(pool => pool.items.length && (pool.section !== previousSection || pools.filter(item => item.items.length).length === 1));
+    const pool = available[Math.floor(Math.random() * available.length)];
+    const problem = pool.items.pop(); order.push(problem.id); previousSection = pool.section;
+  }
+  quickOrder = order; save(QUICK_ORDER, quickOrder); return order;
+}
+function quickSequence() {
+  const byId = new Map(problems.map(problem => [problem.id, problem]));
+  const valid = Array.isArray(quickOrder) && quickOrder.length === problems.length && quickOrder.every(id => byId.has(id)) && new Set(quickOrder).size === problems.length;
+  if (!valid) { createQuickOrder(); quickCursor = 0; localStorage.setItem(QUICK_CURSOR, '0'); }
+  return quickOrder.map(id => byId.get(id));
+}
+function quickProblem() { const list = quickSequence(); if (!list.length) return null; quickCursor = Math.max(0, Math.min(quickCursor, list.length - 1)); return list[quickCursor]; }
+function quickReadToday() { return problems.filter(problem => record(problem).lastQuickRead >= startOfToday()).length; }
+function moveQuick(step, scheduleDays = null) {
+  const list = quickSequence(), problem = quickProblem(); if (!problem) return;
+  const before = record(problem), now = Date.now();
+  state[problem.id] = {...before, quickReads: (before.quickReads || 0) + (step > 0 ? 1 : 0), lastQuickRead: step > 0 ? now : before.lastQuickRead, next: scheduleDays ? now + scheduleDays * 86400000 : before.next};
+  save(STORE, state);
+  if (step > 0 && quickCursor === list.length - 1) { createQuickOrder(); quickCursor = 0; }
+  else quickCursor = Math.max(0, Math.min(quickCursor + step, list.length - 1));
+  localStorage.setItem(QUICK_CURSOR, String(quickCursor)); render();
+}
+function renderQuickReader() {
+  const host = $('#quick-reader');
+  if (!readerMode) { host.innerHTML = ''; return; }
+  const list = quickSequence(), problem = quickProblem();
+  if (!problem) { host.innerHTML = ''; return; }
+  const readToday = quickReadToday(), dailyGoal = Math.ceil(list.length / 7), approaches = problem.approaches?.length ? problem.approaches : [{name: 'Solution notes', description: problem.hint || 'No explanation is available yet.', code: ''}];
+  host.innerHTML = `<article class="reader-card"><header class="reader-header"><div><p class="eyebrow">DAILY QUICK READ · SHUFFLED, NO REPEATS</p><h2>${escapeHTML(problem.name)}</h2><p class="reader-meta">${escapeHTML(problem.section)} · ${escapeHTML(problem.subcategory)} · <span class="${problem.difficulty.toLowerCase()}">${problem.difficulty}</span></p></div><div class="reader-progress"><b>${quickCursor + 1}<span> / ${list.length}</span></b><small>${readToday} / ${dailyGoal} read today</small></div></header><section class="reader-statement"><h3>Problem</h3><div>${plain(problem.statement || 'Open the linked problem statement for details.')}</div></section>${problem.examples ? `<section class="reader-examples"><h3>Examples</h3><pre>${escapeHTML(problem.examples)}</pre></section>` : ''}${problem.constraints ? `<section class="reader-constraints"><h3>Constraints</h3><p>${plain(problem.constraints)}</p></section>` : ''}<section class="reader-approaches"><h3>Approaches <span>read from simplest to most efficient</span></h3>${approaches.map((approach, index) => `<article class="reader-approach"><div class="approach-number">${index + 1}</div><div><h4>${escapeHTML(approach.name || `Approach ${index + 1}`)}</h4><div class="reader-explanation">${studyText(approach.description || 'See the linked article for the full explanation.')}</div>${complexityMarkup(approach)}${approach.code ? `<div class="reader-code-label">C++</div><pre class="reader-code"><code>${escapeHTML(approach.code)}</code></pre>` : ''}</div></article>`).join('')}</section><footer class="reader-footer"><div class="reader-actions"><button id="reader-previous" class="reader-nav" ${quickCursor === 0 ? 'disabled' : ''}>← Previous</button><button id="reader-next" class="reader-next">Read & next <span>→</span></button></div><div class="reader-schedule"><span>See it again?</span><button data-reader-days="3">Soon<br><small>3 days</small></button><button data-reader-days="7">Later<br><small>7 days</small></button><button data-reader-days="10">Comfortable<br><small>10 days</small></button></div></footer></article>`;
+  $('#reader-previous').addEventListener('click', () => moveQuick(-1));
+  $('#reader-next').addEventListener('click', () => moveQuick(1));
+  host.querySelectorAll('[data-reader-days]').forEach(button => button.addEventListener('click', () => moveQuick(1, Number(button.dataset.readerDays))));
+  host.onpointerdown = event => {
+    // Mouse drags are for selecting/copying text. Swipe navigation is touch-only.
+    const interactive = event.target.closest('button, a, pre, code, input, textarea');
+    swipeStart = event.pointerType === 'touch' && !interactive ? {x: event.clientX, y: event.clientY} : null;
+  };
+  host.onpointerup = event => {
+    if (!swipeStart) return;
+    const start = swipeStart; swipeStart = null;
+    if (window.getSelection()?.toString().trim()) return;
+    const deltaX = event.clientX - start.x, deltaY = event.clientY - start.y;
+    if (Math.abs(deltaX) > 70 && Math.abs(deltaX) > Math.abs(deltaY) * 1.25) moveQuick(deltaX < 0 ? 1 : -1);
+  };
+  host.onpointercancel = () => { swipeStart = null; };
+}
+function updateReaderVisibility() {
+  document.body.classList.toggle('reader-mode', readerMode);
+  $('#quick-reader').hidden = !readerMode;
+  $('#reader-toggle').textContent = readerMode ? 'Problem library' : 'Quick Read';
+  ['dashboard', 'insights', 'next-recommendation'].forEach(id => { $('#' + id).hidden = readerMode; });
+  $('.controls').hidden = readerMode; $('.workspace').hidden = readerMode;
+}
 
 function difficultyValue(difficulty) { return ({Easy: 1, Medium: 2, Hard: 3})[difficulty] || 2; }
 function sharedTopics(a, b) { return (a.topics || []).filter(tag => (b.topics || []).includes(tag)).length; }
@@ -81,7 +157,7 @@ function toggleBookmark(problem) { const r = record(problem); state[problem.id] 
 function addTag(problem) { const tag = prompt('Add a personal tag (for example: revisit, interview, two pointers)'); if (!tag?.trim()) return; const r = record(problem), tags = [...new Set([...(r.tags || []), tag.trim().slice(0, 30)])]; state[problem.id] = {...r, tags}; save(STORE, state); renderCard(); }
 function removeTag(problem, tag) { const r = record(problem); state[problem.id] = {...r, tags: (r.tags || []).filter(item => item !== tag)}; save(STORE, state); renderCard(); }
 function renderDashboard() {
-  const reviewed = Object.values(state).filter(r => r.reviews).length, dueCount = problems.filter(due).length, total = Object.values(state).reduce((n, r) => n + (r.reviews || 0), 0), solvedToday = Object.values(state).filter(r => r.lastReviewed >= startOfToday()).length, bookmarks = Object.values(state).filter(r => r.bookmarked).length;
+  const records = problems.map(record), reviewed = records.filter(r => r.reviews).length, dueCount = problems.filter(due).length, total = records.reduce((n, r) => n + (r.reviews || 0), 0), solvedToday = records.filter(r => r.lastReviewed >= startOfToday()).length, bookmarks = records.filter(r => r.bookmarked).length;
   $('#due-count').textContent = dueCount;
   $('#dashboard').innerHTML = `<div class="stat stat-focus"><div class="stat-label">${rapidMode ? 'Rapid pass' : 'Today’s queue'}</div><div class="stat-value">${rapidMode ? `${rapidReviewed}` : dueCount}</div><div class="stat-note">${rapidMode ? 'reviewed this pass' : 'Ready when you are'}</div></div><div class="stat"><div class="stat-label">Started</div><div class="stat-value">${reviewed}<span> / ${problems.length}</span></div><div class="progress"><i style="width:${problems.length ? reviewed / problems.length * 100 : 0}%"></i></div></div><div class="stat"><div class="stat-label">Solved today</div><div class="stat-value">${solvedToday}</div><div class="stat-note">${total} review${total === 1 ? '' : 's'} overall</div></div><div class="stat"><div class="stat-label">Saved for later</div><div class="stat-value">${bookmarks}</div><div class="stat-note">Bookmarks</div></div>`;
 }
@@ -111,10 +187,10 @@ function studyContent(p) {
     const explanation = approach?.description || p.hint || 'Use the linked article to refresh the solution.';
     const concise = explanation.split(/\b(?:Solution|Complexity\s+Analy\w*)\b/i)[0].trim();
     const shortExplanation = concise.length > 650 ? `${concise.slice(0, 650).trim()}…` : concise;
-    return `<div class="study-content rapid-study"><section class="content-section solution"><div class="section-label">KEY IDEA</div><div class="explanation">${plain(shortExplanation)}</div>${approach?.code ? `<details class="rapid-details"><summary>Open C++ code only if needed</summary><pre class="code-block"><code>${escapeHTML(approach.code)}</code></pre></details>` : ''}</section><div class="resource-links">${resourceLinks(p)}</div></div>`;
+    return `<div class="study-content rapid-study"><section class="content-section solution"><div class="section-label">KEY IDEA</div><div class="explanation">${studyText(shortExplanation)}</div>${complexityMarkup(approach)}${approach?.code ? `<details class="rapid-details"><summary>Open C++ code only if needed</summary><pre class="code-block"><code>${escapeHTML(approach.code)}</code></pre></details>` : ''}</section><div class="resource-links">${resourceLinks(p)}</div></div>`;
   }
   const approachTabs = p.approaches?.length > 1 ? `<div class="approach-tabs">${p.approaches.map((a, i) => `<button class="approach-tab ${i === activeApproach ? 'active' : ''}" data-approach="${i}">${escapeHTML(a.name || `Approach ${i + 1}`)}</button>`).join('')}</div>` : '';
-  return `<div class="study-content">${p.constraints ? `<section class="content-section"><div class="section-label">CONSTRAINTS</div><div class="constraint-box">${plain(p.constraints)}</div></section>` : ''}<section class="content-section solution"><div class="section-label">SOLUTION WALKTHROUGH</div>${approachTabs}${approach ? `<div class="explanation">${plain(approach.description || p.hint || 'Study the linked article for the full explanation.')}</div>${approach.code ? `<div class="code-header"><span>C++</span><button id="copy-code" class="copy-button">Copy code</button></div><pre class="code-block"><code>${escapeHTML(approach.code)}</code></pre>` : ''}` : (p.hint ? `<div class="explanation">${plain(p.hint)}</div>` : '<p class="empty-copy">No walkthrough is available for this problem yet.</p>')}</section>${p.topics?.length ? `<div class="topic-list">${p.topics.map(t => `<span>${escapeHTML(t)}</span>`).join('')}</div>` : ''}<div class="resource-links">${resourceLinks(p)}</div></div>`;
+  return `<div class="study-content">${p.constraints ? `<section class="content-section"><div class="section-label">CONSTRAINTS</div><div class="constraint-box">${plain(p.constraints)}</div></section>` : ''}<section class="content-section solution"><div class="section-label">SOLUTION WALKTHROUGH</div>${approachTabs}${approach ? `<div class="explanation">${studyText(approach.description || p.hint || 'Study the linked article for the full explanation.')}</div>${complexityMarkup(approach)}${approach.code ? `<div class="code-header"><span>C++</span><button id="copy-code" class="copy-button">Copy code</button></div><pre class="code-block"><code>${escapeHTML(approach.code)}</code></pre>` : ''}` : (p.hint ? `<div class="explanation">${studyText(p.hint)}</div>` : '<p class="empty-copy">No walkthrough is available for this problem yet.</p>')}</section>${p.topics?.length ? `<div class="topic-list">${p.topics.map(t => `<span>${escapeHTML(t)}</span>`).join('')}</div>` : ''}<div class="resource-links">${resourceLinks(p)}</div></div>`;
 }
 function renderCard() {
   const p = current(), host = $('#review-card');
@@ -131,23 +207,24 @@ function renderCard() {
   $('#problem-note')?.addEventListener('input', (event) => { notes[p.id] = event.target.value; save(NOTES, notes); });
   $('#copy-code')?.addEventListener('click', async () => { await navigator.clipboard.writeText(p.approaches[activeApproach].code); $('#copy-code').textContent = 'Copied!'; setTimeout(() => { const button = $('#copy-code'); if (button) button.textContent = 'Copy code'; }, 1400); });
 }
-function render() { renderDashboard(); renderInsights(); renderRecommendation(); renderQueue(); renderCard(); }
-function setMode(value) { mode = value; if (value !== 'all') { rapidMode = false; $('#rapid-button').classList.remove('active'); $('#rapid-button').innerHTML = '⚡ Start rapid pass <span>all problems</span>'; } selectedId = null; revealed = false; document.querySelectorAll('[data-mode]').forEach(button => button.classList.toggle('active', button.dataset.mode === mode)); render(); }
+function render() { updateReaderVisibility(); if (readerMode) { renderQuickReader(); return; } renderDashboard(); renderInsights(); renderRecommendation(); renderQueue(); renderCard(); }
+function setMode(value) { mode = value; if (value !== 'all') { rapidMode = false; $('#rapid-button')?.classList.remove('active'); if ($('#rapid-button')) $('#rapid-button').innerHTML = '⚡ Start rapid pass <span>all problems</span>'; } selectedId = null; revealed = false; document.querySelectorAll('[data-mode]').forEach(button => button.classList.toggle('active', button.dataset.mode === mode)); render(); }
 function setup() {
   const sections = [...new Set(problems.map(p => p.section))].sort(); $('#section-filter').insertAdjacentHTML('beforeend', sections.map(s => `<option value="${escapeHTML(s)}">${escapeHTML(s)}</option>`).join(''));
   document.querySelectorAll('[data-mode]').forEach(button => button.addEventListener('click', () => setMode(button.dataset.mode)));
   ['section-filter', 'difficulty-filter', 'status-filter', 'search'].forEach(id => $('#' + id).addEventListener(id === 'search' ? 'input' : 'change', () => { selectedId = null; revealed = false; render(); }));
   $('#reset-button').addEventListener('click', () => { if (confirm('Clear all saved review progress and bookmarks on this device?')) { state = {}; notes = {}; save(STORE, state); save(NOTES, notes); render(); } });
   $('#shortcuts-button').addEventListener('click', () => $('#shortcuts-dialog').showModal());
+  $('#reader-toggle').addEventListener('click', () => { readerMode = !readerMode; localStorage.setItem(READER_MODE, readerMode ? 'reader' : 'library'); render(); window.scrollTo({top: 0, behavior: 'smooth'}); });
   $('#insights-button').addEventListener('click', () => $('#insights').scrollIntoView({behavior: 'smooth', block: 'start'}));
   $('#ai-setup-button').addEventListener('click', () => { $('#gemini-key').value = localStorage.getItem(GEMINI_KEY) || ''; const routes = Object.keys(semanticRoutes).length; $('#api-status').textContent = localStorage.getItem(GEMINI_KEY) ? `Gemini connected in this browser · ${routes} semantic route${routes === 1 ? '' : 's'} cached.` : 'No key saved. The site will use graph-only routes.'; $('#api-dialog').showModal(); });
   $('#save-gemini-key').addEventListener('click', () => { const key = $('#gemini-key').value.trim(); if (!key) { $('#api-status').textContent = 'Paste a Gemini API key first.'; return; } localStorage.setItem(GEMINI_KEY, key); $('#api-status').textContent = 'Saved only in this browser.'; setTimeout(() => $('#api-dialog').close(), 450); });
   $('#clear-gemini-key').addEventListener('click', () => { localStorage.removeItem(GEMINI_KEY); $('#gemini-key').value = ''; $('#api-status').textContent = 'Saved key removed.'; });
   $('#skip-gemini-key').addEventListener('click', () => $('#api-dialog').close());
-  $('#rapid-button').addEventListener('click', () => { rapidMode = !rapidMode; rapidReviewed = 0; mode = 'all'; $('#section-filter').value = ''; $('#difficulty-filter').value = ''; $('#status-filter').value = ''; $('#search').value = ''; selectedId = ordered()[0]?.id; revealed = false; $('#rapid-button').classList.toggle('active', rapidMode); $('#rapid-button').innerHTML = rapidMode ? '✓ Rapid pass running <span>exit mode</span>' : '⚡ Start rapid pass <span>all problems</span>'; render(); });
+  $('#rapid-button')?.addEventListener('click', () => { rapidMode = !rapidMode; rapidReviewed = 0; mode = 'all'; $('#section-filter').value = ''; $('#difficulty-filter').value = ''; $('#status-filter').value = ''; $('#search').value = ''; selectedId = ordered()[0]?.id; revealed = false; $('#rapid-button').classList.toggle('active', rapidMode); $('#rapid-button').innerHTML = rapidMode ? '✓ Rapid pass running <span>exit mode</span>' : '⚡ Start rapid pass <span>all problems</span>'; render(); });
   $('#shortcuts-dialog .dialog-close').addEventListener('click', () => $('#shortcuts-dialog').close());
   $('#api-dialog [data-close-api]').addEventListener('click', () => $('#api-dialog').close());
   document.addEventListener('keydown', event => { if (event.target.matches('input, textarea') || $('#shortcuts-dialog').open || $('#api-dialog').open) return; const p = current(); if (!p) return; if (event.code === 'Space') { event.preventDefault(); revealed = true; renderCard(); } if (event.key === '1') setRating(p, 'blank'); if (event.key === '2') setRating(p, 'start'); if (event.key === '3') setRating(p, 'almost'); if (event.key === '4') setRating(p, 'easy'); if (event.key.toLowerCase() === 'n') { const list = ordered(), index = list.findIndex(item => item.id === p.id); selectedId = list[(index + 1) % list.length]?.id; revealed = false; render(); } if (event.key.toLowerCase() === 'f') toggleBookmark(p); });
-  $('#today').textContent = new Intl.DateTimeFormat(undefined, {weekday:'long', month:'short', day:'numeric'}).format(new Date()); buildGraph(); render(); if (!localStorage.getItem(GEMINI_KEY)) setTimeout(() => $('#api-dialog').showModal(), 350);
+  $('#today').textContent = new Intl.DateTimeFormat(undefined, {weekday:'long', month:'short', day:'numeric'}).format(new Date()); buildGraph(); render();
 }
 fetch('data/problems.json').then(r => r.ok ? r.json() : Promise.reject()).then(data => { problems = data; setup(); }).catch(() => { $('#review-card').innerHTML = '<div class="empty-state"><h2>Problem data could not be loaded.</h2><p>Run the data build step, then serve this folder with a local web server.</p></div>'; });
