@@ -8,14 +8,17 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=3" />
   </head>
   <body>
     <div class="noise"></div>
     <header class="topbar">
       <a class="brand" href="#" aria-label="Recall home"><span>R</span> recall</a>
-      <div class="top-actions"><div id="today" class="today"></div><button id="reader-toggle" class="text-button">Problem library</button><button id="insights-button" class="text-button">Insights</button><button id="ai-setup-button" class="text-button">AI setup</button><button id="shortcuts-button" class="text-button">Shortcuts</button></div>
-      <button id="reset-button" class="text-button" title="Clear all saved review progress">Reset progress</button>
+      <nav class="top-actions" aria-label="Main navigation"><div id="today" class="today"></div><button id="reader-toggle" class="text-button">Problem library</button><button id="insights-button" class="text-button">Insights</button><button id="ai-setup-button" class="text-button">AI setup</button><button id="shortcuts-button" class="text-button">Shortcuts</button><button id="reset-button" class="text-button" title="Clear all saved review progress">Reset progress</button></nav>
+      <div id="auth-control" class="auth-control">
+        <span id="sync-status" class="sync-status" role="status">Local only</span>
+        <button id="auth-button" class="auth-button" type="button">Sync with Google</button>
+      </div>
     </header>
 
     <main>
@@ -66,6 +69,9 @@
       </div>
     </template>
 
-    <script src="app.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+    <script defer src="supabase-config.js?v=3"></script>
+    <script defer src="sync.js?v=3"></script>
+    <script defer src="app.js?v=3"></script>
   </body>
 </html>
