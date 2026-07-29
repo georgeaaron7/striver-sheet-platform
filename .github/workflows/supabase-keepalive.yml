@@ -1,0 +1,24 @@
+name: Keep Supabase active
+
+on:
+  schedule:
+    - cron: '17 6 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Make a read-only database request
+        env:
+          SUPABASE_URL: https://qpbjtwmfsykkzbdpevox.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_C4qmWb6TLuXoxiV07EerDQ_MZRJRHxe
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --header "apikey: $SUPABASE_PUBLISHABLE_KEY" \
+            --header "Authorization: Bearer $SUPABASE_PUBLISHABLE_KEY" \
+            "$SUPABASE_URL/rest/v1/user_sync?select=user_id&limit=1"
