@@ -37,3 +37,4 @@
   main{padding-left:12px;padding-right:12px}.hero h1{font-size:39px}.dashboard{grid-template-columns:1fr}.stat-focus{grid-column:auto}.heatmap{grid-template-columns:1fr 1fr}.reader-header h2{font-size:30px}.rating-buttons{grid-template-columns:1fr 1fr}.feedback-buttons{grid-template-columns:1fr 1fr!important}
 }
 @media(hover:none) and (pointer:coarse){button,a,select,input,textarea{touch-action:manipulation}.text-button,.tab,.resource-links a{min-height:40px}}
+.code-comment{color:#7f93a5}

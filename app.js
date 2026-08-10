@@ -17,6 +17,38 @@ function save(key, value) { localStorage.setItem(key, JSON.stringify(value)); if
 function record(problem) { const legacyId = problem.id.match(/^(\d+)-/)?.[1]; return state[problem.id] || (legacyId ? state[legacyId] : null) || {}; }
 function due(problem) { const next = record(problem).next; return !next || next <= Date.now(); }
 function escapeHTML(value = '') { const node = document.createElement('div'); node.textContent = value; return node.innerHTML; }
+function codeMarkup(value = '') {
+  const source = String(value); let html = '', cursor = 0, index = 0;
+  const appendPlain = end => { html += escapeHTML(source.slice(cursor, end)); };
+  while (index < source.length) {
+    const character = source[index], next = source[index + 1];
+    if (character === 'R' && next === '"') {
+      const opening = source.indexOf('(', index + 2);
+      if (opening !== -1 && opening - index <= 18) {
+        const delimiter = source.slice(index + 2, opening), closing = source.indexOf(`)${delimiter}"`, opening + 1);
+        if (closing !== -1) { index = closing + delimiter.length + 2; continue; }
+      }
+    }
+    if (character === '"' || character === "'") {
+      const quote = character; index++;
+      while (index < source.length) {
+        if (source[index] === '\\') { index += 2; continue; }
+        if (source[index++] === quote) break;
+      }
+      continue;
+    }
+    if (character === '/' && (next === '/' || next === '*')) {
+      appendPlain(index);
+      const end = next === '/'
+        ? (source.indexOf('\n', index + 2) === -1 ? source.length : source.indexOf('\n', index + 2))
+        : (source.indexOf('*/', index + 2) === -1 ? source.length : source.indexOf('*/', index + 2) + 2);
+      html += `<span class="code-comment">${escapeHTML(source.slice(index, end))}</span>`;
+      cursor = end; index = end; continue;
+    }
+    index++;
+  }
+  appendPlain(source.length); return html;
+}
 function plain(value = '') { return escapeHTML(value).replace(/\n/g, '<br>'); }
 function studyText(value = '') {
   const headings = /^(Intuition|Approach|Algorithm|Steps|Dry Run|Complexity Analysis)$/i;
@@ -76,7 +108,7 @@ function renderQuickReader() {
   const list = quickSequence(), problem = quickProblem();
   if (!problem) { host.innerHTML = ''; return; }
   const readToday = quickReadToday(), dailyGoal = Math.ceil(list.length / 7), approaches = problem.approaches?.length ? problem.approaches : [{name: 'Solution notes', description: problem.hint || 'No explanation is available yet.', code: ''}];
-  host.innerHTML = `<article class="reader-card"><header class="reader-header"><div><p class="eyebrow">DAILY QUICK READ · SHUFFLED, NO REPEATS</p><h2>${escapeHTML(problem.name)}</h2><p class="reader-meta">${escapeHTML(problem.section)} · ${escapeHTML(problem.subcategory)} · <span class="${problem.difficulty.toLowerCase()}">${problem.difficulty}</span></p></div><div class="reader-progress"><b>${quickCursor + 1}<span> / ${list.length}</span></b><small>${readToday} / ${dailyGoal} read today</small></div></header><section class="reader-statement"><h3>Problem</h3><div>${plain(problem.statement || 'Open the linked problem statement for details.')}</div></section>${problem.examples ? `<section class="reader-examples"><h3>Examples</h3><pre>${escapeHTML(problem.examples)}</pre></section>` : ''}${problem.constraints ? `<section class="reader-constraints"><h3>Constraints</h3><p>${plain(problem.constraints)}</p></section>` : ''}<section class="reader-approaches"><h3>Approaches <span>read from simplest to most efficient</span></h3>${approaches.map((approach, index) => `<article class="reader-approach"><div class="approach-number">${index + 1}</div><div><h4>${escapeHTML(approach.name || `Approach ${index + 1}`)}</h4><div class="reader-explanation">${studyText(approach.description || 'See the linked article for the full explanation.')}</div>${complexityMarkup(approach)}${approach.code ? `<div class="reader-code-label">C++</div><pre class="reader-code"><code>${escapeHTML(approach.code)}</code></pre>` : ''}</div></article>`).join('')}</section><footer class="reader-footer"><div class="reader-actions"><button id="reader-previous" class="reader-nav" ${quickCursor === 0 ? 'disabled' : ''}>← Previous</button><button id="reader-next" class="reader-next">Read & next <span>→</span></button></div><div class="reader-schedule"><span>See it again?</span><button data-reader-days="3">Soon<br><small>3 days</small></button><button data-reader-days="7">Later<br><small>7 days</small></button><button data-reader-days="10">Comfortable<br><small>10 days</small></button></div></footer></article>`;
+  host.innerHTML = `<article class="reader-card"><header class="reader-header"><div><p class="eyebrow">DAILY QUICK READ · SHUFFLED, NO REPEATS</p><h2>${escapeHTML(problem.name)}</h2><p class="reader-meta">${escapeHTML(problem.section)} · ${escapeHTML(problem.subcategory)} · <span class="${problem.difficulty.toLowerCase()}">${problem.difficulty}</span></p></div><div class="reader-progress"><b>${quickCursor + 1}<span> / ${list.length}</span></b><small>${readToday} / ${dailyGoal} read today</small></div></header><section class="reader-statement"><h3>Problem</h3><div>${plain(problem.statement || 'Open the linked problem statement for details.')}</div></section>${problem.examples ? `<section class="reader-examples"><h3>Examples</h3><pre>${escapeHTML(problem.examples)}</pre></section>` : ''}${problem.constraints ? `<section class="reader-constraints"><h3>Constraints</h3><p>${plain(problem.constraints)}</p></section>` : ''}<section class="reader-approaches"><h3>Approaches <span>read from simplest to most efficient</span></h3>${approaches.map((approach, index) => `<article class="reader-approach"><div class="approach-number">${index + 1}</div><div><h4>${escapeHTML(approach.name || `Approach ${index + 1}`)}</h4><div class="reader-explanation">${studyText(approach.description || 'See the linked article for the full explanation.')}</div>${complexityMarkup(approach)}${approach.code ? `<div class="reader-code-label">C++</div><pre class="reader-code"><code>${codeMarkup(approach.code)}</code></pre>` : ''}</div></article>`).join('')}</section><footer class="reader-footer"><div class="reader-actions"><button id="reader-previous" class="reader-nav" ${quickCursor === 0 ? 'disabled' : ''}>← Previous</button><button id="reader-next" class="reader-next">Read & next <span>→</span></button></div><div class="reader-schedule"><span>See it again?</span><button data-reader-days="3">Soon<br><small>3 days</small></button><button data-reader-days="7">Later<br><small>7 days</small></button><button data-reader-days="10">Comfortable<br><small>10 days</small></button></div></footer></article>`;
   $('#reader-previous').addEventListener('click', () => moveQuick(-1));
   $('#reader-next').addEventListener('click', () => moveQuick(1));
   host.querySelectorAll('[data-reader-days]').forEach(button => button.addEventListener('click', () => moveQuick(1, Number(button.dataset.readerDays))));
@@ -194,10 +226,10 @@ function studyContent(p) {
     const explanation = approach?.description || p.hint || 'Use the linked article to refresh the solution.';
     const concise = explanation.split(/\b(?:Solution|Complexity\s+Analy\w*)\b/i)[0].trim();
     const shortExplanation = concise.length > 650 ? `${concise.slice(0, 650).trim()}…` : concise;
-    return `<div class="study-content rapid-study">${constraintsRevealed && p.constraints ? `<section class="content-section"><div class="section-label">CONSTRAINTS</div><div class="constraint-box">${plain(p.constraints)}</div></section>` : ''}<section class="content-section solution"><div class="section-label">KEY IDEA</div><div class="explanation">${studyText(shortExplanation)}</div>${complexityMarkup(approach)}${approach?.code ? `<details class="rapid-details"><summary>Open C++ code only if needed</summary><pre class="code-block"><code>${escapeHTML(approach.code)}</code></pre></details>` : ''}</section><div class="resource-links">${resourceLinks(p, revealed)}</div></div>`;
+    return `<div class="study-content rapid-study">${constraintsRevealed && p.constraints ? `<section class="content-section"><div class="section-label">CONSTRAINTS</div><div class="constraint-box">${plain(p.constraints)}</div></section>` : ''}<section class="content-section solution"><div class="section-label">KEY IDEA</div><div class="explanation">${studyText(shortExplanation)}</div>${complexityMarkup(approach)}${approach?.code ? `<details class="rapid-details"><summary>Open C++ code only if needed</summary><pre class="code-block"><code>${codeMarkup(approach.code)}</code></pre></details>` : ''}</section><div class="resource-links">${resourceLinks(p, revealed)}</div></div>`;
   }
   const approachTabs = p.approaches?.length > 1 ? `<div class="approach-tabs">${p.approaches.map((a, i) => `<button class="approach-tab ${i === activeApproach ? 'active' : ''}" data-approach="${i}">${escapeHTML(a.name || `Approach ${i + 1}`)}</button>`).join('')}</div>` : '';
-  return `<div class="study-content">${constraintsRevealed && p.constraints ? `<section class="content-section"><div class="section-label">CONSTRAINTS</div><div class="constraint-box">${plain(p.constraints)}</div></section>` : ''}<section class="content-section solution"><div class="section-label">SOLUTION WALKTHROUGH</div>${approachTabs}${approach ? `<div class="explanation">${studyText(approach.description || p.hint || 'Study the linked article for the full explanation.')}</div>${complexityMarkup(approach)}${approach.code ? `<div class="code-header"><span>C++</span><button id="copy-code" class="copy-button">Copy code</button></div><pre class="code-block"><code>${escapeHTML(approach.code)}</code></pre>` : ''}` : (p.hint ? `<div class="explanation">${studyText(p.hint)}</div>` : '<p class="empty-copy">No walkthrough is available for this problem yet.</p>')}</section>${p.topics?.length ? `<div class="topic-list">${p.topics.map(t => `<span>${escapeHTML(t)}</span>`).join('')}</div>` : ''}<div class="resource-links">${resourceLinks(p, revealed)}</div></div>`;
+  return `<div class="study-content">${constraintsRevealed && p.constraints ? `<section class="content-section"><div class="section-label">CONSTRAINTS</div><div class="constraint-box">${plain(p.constraints)}</div></section>` : ''}<section class="content-section solution"><div class="section-label">SOLUTION WALKTHROUGH</div>${approachTabs}${approach ? `<div class="explanation">${studyText(approach.description || p.hint || 'Study the linked article for the full explanation.')}</div>${complexityMarkup(approach)}${approach.code ? `<div class="code-header"><span>C++</span><button id="copy-code" class="copy-button">Copy code</button></div><pre class="code-block"><code>${codeMarkup(approach.code)}</code></pre>` : ''}` : (p.hint ? `<div class="explanation">${studyText(p.hint)}</div>` : '<p class="empty-copy">No walkthrough is available for this problem yet.</p>')}</section>${p.topics?.length ? `<div class="topic-list">${p.topics.map(t => `<span>${escapeHTML(t)}</span>`).join('')}</div>` : ''}<div class="resource-links">${resourceLinks(p, revealed)}</div></div>`;
 }
 function renderCard() {
   const p = current(), host = $('#review-card');
