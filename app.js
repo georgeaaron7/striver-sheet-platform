@@ -9,7 +9,7 @@ const NOTE_TIMESTAMPS = 'recall-a2z-note-times-v1';
 const CLEARED_AT = 'recall-a2z-cleared-at-v1';
 const SYNCED_KEYS = new Set([STORE, NOTES, QUICK_ORDER]);
 const reviewPlan = {blank: 3, start: 5, almost: 7, easy: 10, again: 3, hard: 5, good: 10};
-let problems = [], graph = new Map(), state = load(STORE), notes = load(NOTES), semanticRoutes = load(SEMANTIC_ROUTES), mode = 'due', revealed = false, constraintsRevealed = false, selectedId = null, activeApproach = 0, rapidMode = false, rapidReviewed = 0, recommendation = null, readerMode = localStorage.getItem(READER_MODE) !== 'library', quickCursor = Number(localStorage.getItem(QUICK_CURSOR) || 0), quickOrder = load(QUICK_ORDER), swipeStart = null;
+let problems = [], graph = new Map(), state = load(STORE), notes = load(NOTES), semanticRoutes = load(SEMANTIC_ROUTES), mode = 'due', revealed = false, constraintsRevealed = false, selectedId = null, activeApproach = 0, rapidMode = false, rapidReviewed = 0, recommendation = null, readerMode = localStorage.getItem(READER_MODE) !== 'library', quickCursor = Number(localStorage.getItem(QUICK_CURSOR) || 0), quickOrder = load(QUICK_ORDER), swipeStart = null, quickFilter = {difficulty: '', section: '', tag: ''};
 const $ = (selector) => document.querySelector(selector);
 
 function load(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
@@ -90,31 +90,96 @@ function quickSequence() {
   if (!valid) { createQuickOrder(); quickCursor = 0; localStorage.setItem(QUICK_CURSOR, '0'); }
   return quickOrder.map(id => byId.get(id));
 }
-function quickProblem() { const list = quickSequence(); if (!list.length) return null; quickCursor = Math.max(0, Math.min(quickCursor, list.length - 1)); return list[quickCursor]; }
+function quickFiltered() {
+  const list = quickSequence();
+  const {difficulty, section, tag} = quickFilter;
+  if (!difficulty && !section && !tag) return list;
+  return list.filter(p => {
+    if (difficulty && p.difficulty !== difficulty) return false;
+    if (section && p.section !== section) return false;
+    if (tag) {
+      const r = record(p);
+      if (tag === 'untagged') { if (r.quickTag) return false; }
+      else { if (r.quickTag !== tag) return false; }
+    }
+    return true;
+  });
+}
+function quickProblem() { const list = quickFiltered(); if (!list.length) return null; quickCursor = Math.max(0, Math.min(quickCursor, list.length - 1)); return list[quickCursor]; }
 function quickReadToday() { return problems.filter(problem => record(problem).lastQuickRead >= startOfToday()).length; }
-function moveQuick(step, scheduleDays = null) {
-  const list = quickSequence(), problem = quickProblem(); if (!problem) return;
+function moveQuick(step, scheduleDays = null, tagName = null) {
+  const list = quickFiltered(), problem = quickProblem(); if (!problem) return;
   const before = record(problem), now = Date.now();
-  state[problem.id] = {...before, quickReads: (before.quickReads || 0) + (step > 0 ? 1 : 0), lastQuickRead: step > 0 ? now : before.lastQuickRead, next: scheduleDays ? now + scheduleDays * 86400000 : before.next, _updatedAt: now};
+  const tagUpdate = tagName ? {quickTag: tagName, quickTaggedAt: now} : {};
+  state[problem.id] = {...before, quickReads: (before.quickReads || 0) + (step > 0 ? 1 : 0), lastQuickRead: step > 0 ? now : before.lastQuickRead, next: scheduleDays ? now + scheduleDays * 86400000 : before.next, ...tagUpdate, _updatedAt: now};
   save(STORE, state);
   if (step > 0 && quickCursor === list.length - 1) { createQuickOrder(); quickCursor = 0; }
   else quickCursor = Math.max(0, Math.min(quickCursor + step, list.length - 1));
   localStorage.setItem(QUICK_CURSOR, String(quickCursor)); render();
   window.recallSync?.markSettingsChanged();
 }
+function quickTagLabel(tag) { return ({soon: 'Soon', later: 'Later', comfortable: 'Comfortable'})[tag] || tag; }
+function quickTagDays(tag) { return ({soon: 3, later: 7, comfortable: 10})[tag] || 0; }
+function quickTagDueText(r) {
+  if (!r.quickTaggedAt || !r.quickTag) return '';
+  const daysAgo = Math.floor((Date.now() - r.quickTaggedAt) / 86400000);
+  const scheduleDays = quickTagDays(r.quickTag);
+  const dueIn = scheduleDays - daysAgo;
+  const agoText = daysAgo === 0 ? 'today' : daysAgo === 1 ? '1 day ago' : `${daysAgo} days ago`;
+  const dueText = dueIn <= 0 ? 'due now' : dueIn === 1 ? 'due tomorrow' : `due in ${dueIn} days`;
+  return `Tagged ${agoText} · ${dueText}`;
+}
+function renderQuickFilters(host) {
+  const sections = [...new Set(problems.map(p => p.section))].sort();
+  const filtersHTML = `<div class="quick-filters"><select id="qf-difficulty" aria-label="Filter quick read by difficulty"><option value="">Any difficulty</option><option value="Easy">Easy</option><option value="Medium">Medium</option><option value="Hard">Hard</option></select><select id="qf-section" aria-label="Filter quick read by topic"><option value="">All sections</option>${sections.map(s => `<option value="${escapeHTML(s)}">${escapeHTML(s)}</option>`).join('')}</select><select id="qf-tag" aria-label="Filter quick read by tag"><option value="">Any tag status</option><option value="untagged">Untagged</option><option value="soon">Soon</option><option value="later">Later</option><option value="comfortable">Comfortable</option></select></div>`;
+  return filtersHTML;
+}
+function renderQuickTagLists() {
+  const tags = ['soon', 'later', 'comfortable'];
+  const tagColors = {soon: 'orange', later: 'lav', comfortable: 'green'};
+  const tagIntervals = {soon: '3 days', later: '7 days', comfortable: '10 days'};
+  const groups = {};
+  tags.forEach(t => { groups[t] = []; });
+  problems.forEach(p => {
+    const r = record(p);
+    if (r.quickTag && groups[r.quickTag]) groups[r.quickTag].push({problem: p, record: r});
+  });
+  return `<aside class="quick-tag-lists">${tags.map(tag => {
+    const items = groups[tag];
+    const color = tagColors[tag];
+    return `<div class="tag-list-panel tag-${tag}"><div class="tag-list-header"><span class="tag-list-dot ${color}"></span><span class="tag-list-title">${quickTagLabel(tag)}</span><span class="tag-list-interval">${tagIntervals[tag]}</span><span class="tag-list-count">${items.length}</span></div>${items.length ? `<div class="tag-list-items">${items.map(({problem: p, record: r}) => `<button class="tag-list-item" data-jump-quick="${p.id}"><b>${escapeHTML(p.name)}</b><span class="tag-list-item-meta">${escapeHTML(p.section)} · <em class="${p.difficulty.toLowerCase()}">${p.difficulty}</em></span><small class="tag-list-item-due">${quickTagDueText(r)}</small></button>`).join('')}</div>` : `<p class="tag-list-empty">No problems tagged yet</p>`}</div>`;
+  }).join('')}</aside>`;
+}
 function renderQuickReader() {
   const host = $('#quick-reader');
   if (!readerMode) { host.innerHTML = ''; return; }
-  const list = quickSequence(), problem = quickProblem();
-  if (!problem) { host.innerHTML = ''; return; }
-  const readToday = quickReadToday(), dailyGoal = Math.ceil(list.length / 7), approaches = problem.approaches?.length ? problem.approaches : [{name: 'Solution notes', description: problem.hint || 'No explanation is available yet.', code: ''}];
-  host.innerHTML = `<article class="reader-card"><header class="reader-header"><div><p class="eyebrow">DAILY QUICK READ · SHUFFLED, NO REPEATS</p><h2>${escapeHTML(problem.name)}</h2><p class="reader-meta">${escapeHTML(problem.section)} · ${escapeHTML(problem.subcategory)} · <span class="${problem.difficulty.toLowerCase()}">${problem.difficulty}</span></p></div><div class="reader-progress"><b>${quickCursor + 1}<span> / ${list.length}</span></b><small>${readToday} / ${dailyGoal} read today</small></div></header><section class="reader-statement"><h3>Problem</h3><div>${plain(problem.statement || 'Open the linked problem statement for details.')}</div></section>${problem.examples ? `<section class="reader-examples"><h3>Examples</h3><pre>${escapeHTML(problem.examples)}</pre></section>` : ''}${problem.constraints ? `<section class="reader-constraints"><h3>Constraints</h3><p>${plain(problem.constraints)}</p></section>` : ''}<section class="reader-approaches"><h3>Approaches <span>read from simplest to most efficient</span></h3>${approaches.map((approach, index) => `<article class="reader-approach"><div class="approach-number">${index + 1}</div><div><h4>${escapeHTML(approach.name || `Approach ${index + 1}`)}</h4><div class="reader-explanation">${studyText(approach.description || 'See the linked article for the full explanation.')}</div>${complexityMarkup(approach)}${approach.code ? `<div class="reader-code-label">C++</div><pre class="reader-code"><code>${codeMarkup(approach.code)}</code></pre>` : ''}</div></article>`).join('')}</section><footer class="reader-footer"><div class="reader-actions"><button id="reader-previous" class="reader-nav" ${quickCursor === 0 ? 'disabled' : ''}>← Previous</button><button id="reader-next" class="reader-next">Read & next <span>→</span></button></div><div class="reader-schedule"><span>See it again?</span><button data-reader-days="3">Soon<br><small>3 days</small></button><button data-reader-days="7">Later<br><small>7 days</small></button><button data-reader-days="10">Comfortable<br><small>10 days</small></button></div></footer></article>`;
+  const fullList = quickSequence(), list = quickFiltered(), problem = quickProblem();
+  const filtersHTML = renderQuickFilters(host);
+  const tagListsHTML = renderQuickTagLists();
+  if (!problem) {
+    host.innerHTML = `${filtersHTML}<div class="quick-reader-layout">${tagListsHTML}<div class="quick-reader-main"><div class="empty-state"><h2>No problems match these filters.</h2><p>Try changing the difficulty, section, or tag filter above.</p></div></div></div>`;
+    wireQuickFilters(host);
+    wireTagListJumps(host);
+    return;
+  }
+  const readToday = quickReadToday(), dailyGoal = Math.ceil(fullList.length / 7), approaches = problem.approaches?.length ? problem.approaches : [{name: 'Solution notes', description: problem.hint || 'No explanation is available yet.', code: ''}];
+  const currentRecord = record(problem);
+  const currentTagBadge = currentRecord.quickTag ? `<span class="reader-tag-badge tag-${currentRecord.quickTag}">${quickTagLabel(currentRecord.quickTag)}</span>` : '';
+  host.innerHTML = `${filtersHTML}<div class="quick-reader-layout">${tagListsHTML}<div class="quick-reader-main"><article class="reader-card"><header class="reader-header"><div><p class="eyebrow">DAILY QUICK READ · SHUFFLED, NO REPEATS ${currentTagBadge}</p><h2>${escapeHTML(problem.name)}</h2><p class="reader-meta">${escapeHTML(problem.section)} · ${escapeHTML(problem.subcategory)} · <span class="${problem.difficulty.toLowerCase()}">${problem.difficulty}</span></p></div><div class="reader-progress"><b>${quickCursor + 1}<span> / ${list.length}</span></b><small>${readToday} / ${dailyGoal} read today</small></div></header><section class="reader-statement"><h3>Problem</h3><div>${plain(problem.statement || 'Open the linked problem statement for details.')}</div></section>${problem.examples ? `<section class="reader-examples"><h3>Examples</h3><pre>${escapeHTML(problem.examples)}</pre></section>` : ''}${problem.constraints ? `<section class="reader-constraints"><h3>Constraints</h3><p>${plain(problem.constraints)}</p></section>` : ''}<section class="reader-approaches"><h3>Approaches <span>read from simplest to most efficient</span></h3>${approaches.map((approach, index) => `<article class="reader-approach"><div class="approach-number">${index + 1}</div><div><h4>${escapeHTML(approach.name || `Approach ${index + 1}`)}</h4><div class="reader-explanation">${studyText(approach.description || 'See the linked article for the full explanation.')}</div>${complexityMarkup(approach)}${approach.code ? `<div class="reader-code-label">C++</div><pre class="reader-code"><code>${codeMarkup(approach.code)}</code></pre>` : ''}</div></article>`).join('')}</section><footer class="reader-footer"><div class="reader-actions"><button id="reader-previous" class="reader-nav" ${quickCursor === 0 ? 'disabled' : ''}>← Previous</button><button id="reader-next" class="reader-next">Read & next <span>→</span></button></div><div class="reader-schedule"><span>See it again?</span><button data-reader-days="3" data-reader-tag="soon" class="${currentRecord.quickTag === 'soon' ? 'active-tag' : ''}">Soon<br><small>3 days</small></button><button data-reader-days="7" data-reader-tag="later" class="${currentRecord.quickTag === 'later' ? 'active-tag' : ''}">Later<br><small>7 days</small></button><button data-reader-days="10" data-reader-tag="comfortable" class="${currentRecord.quickTag === 'comfortable' ? 'active-tag' : ''}">Comfortable<br><small>10 days</small></button></div></footer></article></div></div>`;
+  // Restore filter dropdown values
+  const qfDiff = $('#qf-difficulty'), qfSec = $('#qf-section'), qfTag = $('#qf-tag');
+  if (qfDiff) qfDiff.value = quickFilter.difficulty;
+  if (qfSec) qfSec.value = quickFilter.section;
+  if (qfTag) qfTag.value = quickFilter.tag;
+  // Wire events
   $('#reader-previous').addEventListener('click', () => moveQuick(-1));
   $('#reader-next').addEventListener('click', () => moveQuick(1));
-  host.querySelectorAll('[data-reader-days]').forEach(button => button.addEventListener('click', () => moveQuick(1, Number(button.dataset.readerDays))));
+  host.querySelectorAll('[data-reader-days]').forEach(button => button.addEventListener('click', () => moveQuick(1, Number(button.dataset.readerDays), button.dataset.readerTag)));
+  wireQuickFilters(host);
+  wireTagListJumps(host);
   host.onpointerdown = event => {
     // Mouse drags are for selecting/copying text. Swipe navigation is touch-only.
-    const interactive = event.target.closest('button, a, pre, code, input, textarea');
+    const interactive = event.target.closest('button, a, pre, code, input, textarea, select');
     swipeStart = event.pointerType === 'touch' && !interactive ? {x: event.clientX, y: event.clientY} : null;
   };
   host.onpointerup = event => {
@@ -125,6 +190,47 @@ function renderQuickReader() {
     if (Math.abs(deltaX) > 70 && Math.abs(deltaX) > Math.abs(deltaY) * 1.25) moveQuick(deltaX < 0 ? 1 : -1);
   };
   host.onpointercancel = () => { swipeStart = null; };
+}
+function wireQuickFilters(host) {
+  const qfDiff = $('#qf-difficulty'), qfSec = $('#qf-section'), qfTag = $('#qf-tag');
+  if (qfDiff) qfDiff.value = quickFilter.difficulty;
+  if (qfSec) qfSec.value = quickFilter.section;
+  if (qfTag) qfTag.value = quickFilter.tag;
+  [qfDiff, qfSec, qfTag].forEach(el => {
+    if (!el) return;
+    el.addEventListener('change', () => {
+      quickFilter.difficulty = $('#qf-difficulty')?.value || '';
+      quickFilter.section = $('#qf-section')?.value || '';
+      quickFilter.tag = $('#qf-tag')?.value || '';
+      quickCursor = 0;
+      localStorage.setItem(QUICK_CURSOR, '0');
+      render();
+    });
+  });
+}
+function wireTagListJumps(host) {
+  host.querySelectorAll('[data-jump-quick]').forEach(button => button.addEventListener('click', () => {
+    const targetId = button.dataset.jumpQuick;
+    const list = quickFiltered();
+    const idx = list.findIndex(p => p.id === targetId);
+    if (idx >= 0) {
+      quickCursor = idx;
+      localStorage.setItem(QUICK_CURSOR, String(quickCursor));
+      render();
+      host.querySelector('.reader-card')?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    } else {
+      // Problem not in current filtered set — clear filters and jump
+      quickFilter = {difficulty: '', section: '', tag: ''};
+      const fullList = quickFiltered();
+      const fullIdx = fullList.findIndex(p => p.id === targetId);
+      if (fullIdx >= 0) {
+        quickCursor = fullIdx;
+        localStorage.setItem(QUICK_CURSOR, String(quickCursor));
+      }
+      render();
+      host.querySelector('.reader-card')?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    }
+  }));
 }
 function updateReaderVisibility() {
   document.body.classList.toggle('reader-mode', readerMode);
