@@ -3,19 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#08111f" />
+    <meta name="theme-color" content="#f6f6f1" />
     <title>Recall — A2Z Review</title>
     <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=3" />
+    <link rel="stylesheet" href="styles.css?v=4" />
   </head>
   <body>
-    <div class="noise"></div>
+
     <header class="topbar">
-      <a class="brand" href="#" aria-label="Recall home"><span>R</span> recall</a>
-      <nav class="top-actions" aria-label="Main navigation"><div id="today" class="today"></div><button id="reader-toggle" class="text-button">Problem library</button><button id="insights-button" class="text-button">Insights</button><button id="ai-setup-button" class="text-button">AI setup</button><button id="shortcuts-button" class="text-button">Shortcuts</button><button id="reset-button" class="text-button" title="Clear all saved review progress">Reset progress</button></nav>
+      <a class="brand" href="#" aria-label="Recall home"><span>R</span> Recall</a>
+      <nav class="top-actions" aria-label="Main navigation">
+        <button id="quick-tab" class="text-button">Quick read</button>
+        <button id="library-tab" class="text-button">Library</button>
+        <button id="insights-button" class="text-button">Insights</button>
+        <button id="settings-button" class="text-button">Settings</button>
+      </nav>
       <div id="auth-control" class="auth-control">
         <span id="sync-status" class="sync-status" role="status">Local only</span>
         <button id="auth-button" class="auth-button" type="button">Sync with Google</button>
@@ -23,11 +25,10 @@
     </header>
 
     <main>
-      <section class="hero">
-        <p class="eyebrow">STRIVER A2Z · QUICK READ</p>
-        <h1>Refresh the<br /><em>full solution.</em></h1>
-        <p class="hero-copy">Read the statement, examples, approaches, and code in sequence. Keep the ones that need another pass on your review queue.</p>
-      </section>
+      <header class="session">
+        <h1>Quick read</h1>
+        <div class="today" id="today"></div>
+      </header>
 
       <section id="dashboard" class="dashboard" aria-label="Review progress"></section>
       <section id="insights" class="insights" aria-label="Strength and weakness by topic"></section>
@@ -59,7 +60,16 @@
       </section>
     </main>
 
-    <dialog id="shortcuts-dialog"><button class="dialog-close" aria-label="Close shortcuts">×</button><p class="eyebrow">KEYBOARD SHORTCUTS</p><h2>Stay in flow.</h2><p><kbd>Space</kbd> Reveal solution</p><p><kbd>1</kbd> Blank &nbsp; <kbd>2</kbd> Had a start &nbsp; <kbd>3</kbd> Almost &nbsp; <kbd>4</kbd> Easy</p><p><kbd>N</kbd> Next problem</p><p><kbd>F</kbd> Bookmark this problem</p></dialog>
+    <dialog id="settings">
+      <form method="dialog"><button class="dialog-close" aria-label="Close settings">×</button></form>
+      <h2>Settings</h2>
+      <label>Daily reading goal <input type="number" min="1" max="420" id="goal"></label>
+      <label>Dark mode <input type="checkbox" id="dark"></label>
+      <button id="shortcuts-button" class="text-button">Keyboard shortcuts</button>
+      <button id="ai-setup-button" class="text-button">AI setup</button>
+      <button id="reset-button" class="text-button">Reset progress</button>
+    </dialog>
+    <dialog id="shortcuts-dialog"><button class="dialog-close" aria-label="Close shortcuts">×</button><p class="eyebrow">KEYBOARD SHORTCUTS</p><h2>Quick read</h2><p><kbd>←</kbd> Previous &nbsp; <kbd>→</kbd> Read and advance</p><h2>Library</h2><p><kbd>Space</kbd> Reveal solution</p><p><kbd>1</kbd> Blank &nbsp; <kbd>2</kbd> Had a start &nbsp; <kbd>3</kbd> Almost &nbsp; <kbd>4</kbd> Easy</p><p><kbd>N</kbd> Next problem</p><p><kbd>F</kbd> Bookmark this problem</p></dialog>
     <dialog id="api-dialog" class="api-dialog"><button class="dialog-close" data-close-api aria-label="Close AI setup">×</button><p class="eyebrow">OPTIONAL GEMINI SETUP</p><h2>Personalize your next problem.</h2><p class="dialog-copy">Your Gemini key stays only in this browser. It is never sent to this repository or stored by the app.</p><label for="gemini-key">Gemini API key</label><input id="gemini-key" type="password" autocomplete="off" placeholder="Paste your API key" /><div class="dialog-actions"><button id="save-gemini-key" class="primary-button">Save key</button><button id="clear-gemini-key" class="text-button">Remove saved key</button><button id="skip-gemini-key" class="text-button">Continue without AI</button></div><p id="api-status" class="api-status"></p></dialog>
 
     <template id="empty-template">
@@ -73,6 +83,6 @@
     <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
     <script defer src="supabase-config.js?v=3"></script>
     <script defer src="sync.js?v=3"></script>
-    <script defer src="app.js?v=3"></script>
+    <script defer src="app.js?v=4"></script>
   </body>
 </html>
