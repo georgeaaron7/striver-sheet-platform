@@ -2,6 +2,9 @@
 """Create browser-friendly problem data from the detailed A2Z CSV export."""
 import csv, json, re, sys
 from pathlib import Path
+from approach_codes import normalize_codes
+from lessons import fill_lessons
+from repairs import repair_solutions
 
 source = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("output/a2z_sheet.csv")
 target = Path("data/problems.json")
@@ -167,6 +170,9 @@ for row in rows:
         "practice": url(row.get("practice_url")) or url(row.get("plus_link")) or url(row.get("plus_url")),
     })
 
+normalize_codes(problems)
+fill_lessons(problems)
+repair_solutions(problems)
 target.parent.mkdir(exist_ok=True)
 target.write_text(json.dumps(problems, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 print(f"Wrote {len(problems)} problems to {target}")
